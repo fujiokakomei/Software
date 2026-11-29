@@ -4,7 +4,7 @@ import sensor, image, time
 import KPU as kpu
 from machine import UART
 from fpioa_manager import fm
-import gc, sys, math
+import gc, sys, math, os
 
 
 # ==================== Cognitive Target の読み取り ====================
@@ -413,14 +413,38 @@ def switch_model(num):
             loaded_model = num
             return
         except Exception as e:
-            send_status("error: model%d load failed: %s mem=%d" % (num, error_text(e), gc.mem_free()))
+            send_status("error: model%d load failed: %s" % (num, error_text(e)))
+            send_status("model%d file: %s heap=%s mem=%d" % (
+                num, file_info(model_1_path if num == 1 else model_2_path), heap_free(), gc.mem_free()))
             if attempt == 1:
                 raise
 
 
 def error_text(e):
-    # メッセージが空の例外でも種類が分かるようにする
-    return repr(e).replace("\r", " ").replace("\n", " ")[:80]
+    # メッセージが空・文字化けの例外でも種類が分かるようにする
+    text = "".join([c for c in str(e) if " " <= c <= "~"])
+    return (type(e).__name__ + ": " + text)[:80]
+
+
+def file_info(path):
+    # モデルファイルの大きさと先頭4バイト（なければ NG）
+    try:
+        size = os.stat(path)[6]
+        f = open(path, "rb")
+        head = f.read(4)
+        f.close()
+        return "%d bytes head=%s" % (size, "".join(["%02x" % b for b in head]))
+    except Exception as e:
+        return "NG " + error_text(e)
+
+
+def heap_free():
+    # モデルの読み込みに使うシステムヒープの空き（gc.mem_free()とは別）
+    try:
+        from Maix import utils
+        return str(utils.heap_free())
+    except Exception:
+        return "?"
 
 
 def reply(value):
@@ -436,6 +460,17 @@ now_mode = "A"
 
 last_found = None
 last_rect = None  
+
+# 起動直後にモデル2が読み込めるか確認しておく（結果は状態行の m2= にも出す）
+send_status("model1 file: " + file_info(model_1_path) + " heap=" + heap_free())
+send_status("model2 file: " + file_info(model_2_path))
+model2_boot = "NG"
+try:
+    switch_model(2)
+    model2_boot = "ok"
+except Exception as e:
+    print("Error:", e)
+send_status("boot model2 " + model2_boot + " heap=" + heap_free())
 
 try:
     switch_model(1)
@@ -558,8 +593,8 @@ while True:
         elapsed = time.ticks_diff(now_ms, last_status_ms)
         if elapsed >= STATUS_INTERVAL_MS:
             fps = status_frames * 1000.0 / elapsed
-            send_status("mode=%s fps=%.1f det=%s reply=%s err=%d mem=%d" % (
-                now_mode, fps, last_det, last_reply, error_count, gc.mem_free()))
+            send_status("mode=%s fps=%.1f det=%s reply=%s err=%d mem=%d heap=%s m2=%s" % (
+                now_mode, fps, last_det, last_reply, error_count, gc.mem_free(), heap_free(), model2_boot))
             last_status_ms = now_ms
             status_frames = 0
             gc.collect()    # 空きが無くなる前にこまめに片付ける
