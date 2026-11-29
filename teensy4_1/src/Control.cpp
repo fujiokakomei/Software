@@ -885,7 +885,7 @@ int ControlRobot::moveForwardOneBlock(
 {
     _vl53s.getVL53s(distance_data);
     float startDistance = distance_data[0];
-    float goalDistance = startDistance - kTileDistanceMm;
+    float goalDistance = startDistance - kTileDistanceMm + 30; //行きすぎないように
     float nowDistance = startDistance;
     bool handledBlueTile = false;
     bool detectedBlueTile = false;

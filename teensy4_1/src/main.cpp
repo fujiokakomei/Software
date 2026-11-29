@@ -112,7 +112,7 @@ std::array<bool, 4> nowWall;
 
 int moveResult;
 
-int defaultSpeed = 160; // デフォルト前進速度
+int defaultSpeed = 180; // デフォルト前進速度
 
 std::vector<searchapp::SearchMove> returnWay; // 帰り道
 rcj_maze::FloorPath returnCoordinate; // 帰り道座標
