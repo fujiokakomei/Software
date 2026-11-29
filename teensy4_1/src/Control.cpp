@@ -55,7 +55,7 @@ constexpr float kAdjustWallReferenceMaxMm = 750.0f;
 // 壁基準の目標が走行開始時の目標とこれ以上ずれるときは壁基準を使わない（読み間違い対策）
 constexpr float kAdjustMaxWallReferenceGapMm = 100.0f;
 constexpr float kMaxValidFrontDistanceMm = 2000.0f; // これ以上は範囲外・データなし
-constexpr unsigned long kCameraResponseTimeoutMs = 3000;
+constexpr unsigned long kCameraResponseTimeoutMs = 5000; // UnitVのモデル切り替え(約1.7秒)を含む
 constexpr int kMotionTimeoutResult = -1;
 // 上部VL53PID
 constexpr float kUpperVL53RadiusMm = 28.0f; //センサーが置かれてる円の半径
@@ -69,7 +69,7 @@ constexpr int R_SENSOR = 3;
 constexpr int DL_SENSOR = 10;
 constexpr int L_SENSOR = 9;
 // 左右障害物検知距離閾値&回避用定数とか
-constexpr float kObstacleThresholdMm = 130.0f;
+constexpr float kObstacleThresholdMm = 110.0f;
 constexpr float kTurningAngle = 20.0f;
 constexpr int kMovingSpeed = 140;
 constexpr int kMovingMs = 1000; //ミリ秒
@@ -902,6 +902,9 @@ int ControlRobot::moveForwardOneBlock(
         DBG("WARN FWD start: 前に壁がある (front=%.0f < %.0f)。旋回が足りていない可能性",
             startDistance, frontWallThreshold);
     }
+    // スタート前や旋回中に届いた古い "found" で判定を始めないように捨てる
+    _rightCam.clearLines();
+    _leftCam.clearLines();
     _rightCam.send("mode a");
     _leftCam.send("mode a");
     while (true)

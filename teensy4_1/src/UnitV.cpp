@@ -96,6 +96,17 @@ String UnitVLink::takeLine()
     return line;
 }
 
+void UnitVLink::clearLines()
+{
+    poll();
+    while (_queueCount > 0)
+    {
+        DBG("CAM %s drop old \"%s\"", _name, _queue[_queueHead]);
+        _queueHead = (_queueHead + 1) % kQueueSize;
+        --_queueCount;
+    }
+}
+
 void UnitVLink::send(const char* command)
 {
     _serial.print(command);

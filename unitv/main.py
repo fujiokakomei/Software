@@ -384,20 +384,51 @@ labels_2 = ['3', '1', '2']
 anchors_2 = [2.19, 1.59, 1.36, 0.78, 3.91, 3.41, 2.62, 2.5, 1.19, 1.22]
 
 
-def switch_model(num):
-    global task
-    if num == 1:
-        kpu.deinit(task)
-        task = kpu.load(model_1_path)
-        kpu.init_yolo2(task, 0.5, 0.3, 5, anchors_1)
-    elif num == 2:
-        kpu.deinit(task)
-        task = kpu.load(model_2_path)
-        kpu.init_yolo2(task, 0.5, 0.3, 5, anchors_2)
-    else:
-        print("model not found")
-        send_status("error: model %d not found" % num)
+task = None
+loaded_model = 0    # 今読み込まれているモデル（0: なし）
 
+
+def switch_model(num):
+    # 指定のモデルを読み込む。すでに読み込まれていれば何もしない（読み込みには約1.7秒かかる）。
+    # 失敗したら例外を出す。その場合 loaded_model は 0 になり、次に呼ばれたとき読み込み直す。
+    global task, loaded_model
+    if loaded_model == num:
+        return
+    if task is not None:
+        old = task
+        task = None
+        loaded_model = 0
+        kpu.deinit(old)
+        old = None
+    for attempt in range(2):
+        gc.collect()    # 空きメモリが少ないまま読み込むと失敗することがある
+        try:
+            if num == 1:
+                new_task = kpu.load(model_1_path)
+                kpu.init_yolo2(new_task, 0.5, 0.3, 5, anchors_1)
+            else:
+                new_task = kpu.load(model_2_path)
+                kpu.init_yolo2(new_task, 0.5, 0.3, 5, anchors_2)
+            task = new_task
+            loaded_model = num
+            return
+        except Exception as e:
+            send_status("error: model%d load failed: %s mem=%d" % (num, error_text(e), gc.mem_free()))
+            if attempt == 1:
+                raise
+
+
+def error_text(e):
+    # メッセージが空の例外でも種類が分かるようにする
+    return repr(e).replace("\r", " ").replace("\n", " ")[:80]
+
+
+def reply(value):
+    # モードBの返答。1回だけ返し、Teensyから mode c が来るまで待つ
+    global last_reply, now_mode
+    last_reply = value
+    now_mode = "REPLIED"
+    uart.write(value + "\n")
 
 
 frame_count = 0
@@ -406,9 +437,12 @@ now_mode = "A"
 last_found = None
 last_rect = None  
 
-task = kpu.load(model_1_path)
-kpu.init_yolo2(task, 0.5, 0.3, 5, anchors_1)
-send_status("boot ok (model1 loaded)")
+try:
+    switch_model(1)
+    send_status("boot ok (model1 loaded)")
+except Exception as e:
+    print("Error:", e)  # モードAの中で読み込み直す
+last_error_ms = time.ticks_ms()
 
 
 while True:
@@ -424,14 +458,16 @@ while True:
                     text = line.decode("utf-8")
                     if text == "mode a":
                         now_mode = "A"
-                        switch_model(1)
+                        switch_model(1)     # すでにモデル1なら何もしない
                         print("mode a")
                         send_status("mode a (model1)")
                     elif text == "mode b":
                         now_mode = "B"
-                        switch_model(2)
+                        # Cognitive Targetはモデルを使わずに読むので切り替えない
+                        if last_found == "letter":
+                            switch_model(2)
                         print("mode b")
-                        send_status("mode b (model2, %s)" % last_found)
+                        send_status("mode b (model%d, %s)" % (loaded_model, last_found))
                     elif text == "mode c":
                         now_mode = "C"
                         print("mode c")
@@ -440,6 +476,7 @@ while True:
 
 
         if now_mode == "A": # モードA
+            switch_model(1)     # 前回の読み込みに失敗していたら読み込み直す
             img = sensor.snapshot()
             if frame_count % 2 == 0:
                 objects = kpu.run_yolo2(task, img)
@@ -496,21 +533,17 @@ while True:
                         break
 
                 if result == "2":
-                    last_reply = "0"   #投下数0
+                    reply("0")   #投下数0
                 elif result == "3":
-                    last_reply = "1"
+                    reply("1")
                 elif result == "1":
-                    last_reply = "2"
+                    reply("2")
                 else:
-                    last_reply = "-1"  #被災者違ったわ
-                uart.write(last_reply + "\n")
+                    reply("-1")  #被災者違ったわ
                 send_status("letter %s -> reply %s" % (result, last_reply))
             else: #Cognitive TargetでモードBに入った時
-                last_reply = str(ct_decide(sensor.snapshot, last_rect))
-                uart.write(last_reply + "\n")
+                reply(str(ct_decide(sensor.snapshot, last_rect)))
                 send_status("ct -> reply %s" % last_reply)
-            # 返答は1回だけ。Teensyから mode c が来るまで待つ（同じ値を送り続けない）
-            now_mode = "REPLIED"
 
         elif now_mode == "C" or now_mode == "REPLIED":
             pass
@@ -529,8 +562,17 @@ while True:
                 now_mode, fps, last_det, last_reply, error_count, gc.mem_free()))
             last_status_ms = now_ms
             status_frames = 0
+            gc.collect()    # 空きが無くなる前にこまめに片付ける
 
     except Exception as e:
         print("Error:", e)
         error_count += 1
-        send_status("error: %s" % e)
+        now_ms = time.ticks_ms()
+        # 同じエラーが続いてもログが埋まらないよう0.5秒に1回まで送る
+        if error_count == 1 or time.ticks_diff(now_ms, last_error_ms) >= 500:
+            last_error_ms = now_ms
+            send_status("error: mode=%s %s" % (now_mode, error_text(e)))
+        if now_mode == "B":
+            # 判定できなかった。Teensyを待たせ続けないよう「被災者ではない」と返す
+            reply("-1")
+            send_status("mode b failed -> reply -1")

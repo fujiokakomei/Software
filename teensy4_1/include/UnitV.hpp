@@ -20,6 +20,8 @@ public:
     bool hasLine();
     // 通常の応答行を1つ取り出す。なければ空文字列。
     String takeLine();
+    // 届いている通常の応答行をすべて捨てる（状態行はprintする）
+    void clearLines();
     // コマンドを送る（"mode a" など。改行は自動で付ける）
     void send(const char* command);
     // 最後に状態行を受け取ってからの時間[ms]。一度も受け取っていなければ ULONG_MAX。
