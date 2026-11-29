@@ -43,6 +43,9 @@ private:
     uint8_t _extraRxBuffer[EXTRA_RX_BUFFER_SIZE];
     unsigned long _lastFrameMs = 0;
     bool _hasFrame = false;
+    int _statusLedPin = -1;
+    static constexpr unsigned long HEALTHY_FRAME_AGE_MS = 200;
+    void updateStatusLed();
     // 距離フレーム: 'V','L', 距離(12個 x 16bit little endian), CRC-8
     static constexpr uint8_t kHeaderFirst = 'V';
     static constexpr uint8_t kHeaderSecond = 'L';
@@ -90,7 +93,11 @@ public:
     void getVL53s(uint16_t distance_data[NUM_SENSORS], ReceiveDebugInfo* debugInfo = nullptr);
     // 最後に正しいフレームを受信してからの時間[ms]。一度も受信していなければULONG_MAX。
     unsigned long lastFrameAgeMs() const;
-    // RP2040から受け取った状況メッセージ（最後の1件）と受信数
+    // 全センサー正常か: 200ms以内にフレームが届いていて、使っているセンサーがすべて値を出している。
+    bool isHealthy() const;
+    // 正常なとき点灯するLEDを設定する。getVL53s() のたびに更新される。
+    void setStatusLed(int pin);
+    // RP2040から受け取った状況メッセージ（最後の1件）と受信数。printはしない。
     const char* lastMessage() const { return reinterpret_cast<const char*>(_message + 1); }
     unsigned long messageCount() const { return _messageCount; }
 };

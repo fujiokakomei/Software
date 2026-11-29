@@ -9,6 +9,7 @@ namespace sensors {class SensorManager;}
 namespace rescuekits {class RescueKitManager;}
 namespace loadcells {class LoadCellManager;}
 namespace uppervl53s {class UpperVL53s;}
+namespace unitv {class UnitVLink;}
 namespace rcj_maze {class MazeMapper; struct FloorPosition;}
 
 namespace controlrobot // Motor.cppとSensors.cppなどを使って細かい制御するやつ
@@ -19,8 +20,8 @@ private:
     tb67::ControlMotors& _motors;
     sensors::SensorManager& _sensors;
 
-    HardwareSerial& _rightCam;
-    HardwareSerial& _leftCam;
+    unitv::UnitVLink& _rightCam;
+    unitv::UnitVLink& _leftCam;
     //HardwareSerial& _rp2040;
 
     loadcells::LoadCellManager& _loadCells;
@@ -41,8 +42,8 @@ public:
     rescuekits::RescueKitManager& _rightKits;
     rescuekits::RescueKitManager& _leftKits;
 
-    ControlRobot(HardwareSerial& rightCam, 
-        HardwareSerial& leftCam, 
+    ControlRobot(unitv::UnitVLink& rightCam, 
+        unitv::UnitVLink& leftCam, 
         //HardwareSerial& rp2040,
         tb67::ControlMotors& motors, 
         sensors::SensorManager& sensors,

@@ -27,6 +27,21 @@ uart = UART(
 
 buffer = b""
 
+# Teensyへの状態行。"S " で始まる行はTeensy側でprintされ、通常の応答とは区別される。
+STATUS_INTERVAL_MS = 1000
+last_status_ms = time.ticks_ms()
+status_frames = 0
+last_det = "-"      # モードAで最後に検出したもの（ラベル:スコア）
+last_reply = "-"    # モードBで最後にTeensyへ返した値
+error_count = 0
+
+
+def send_status(text):
+    try:
+        uart.write("S " + text + "\n")
+    except Exception as e:
+        print("status send error:", e)
+
 
 model_1_path = "/sd/model1.kmodel"
 model_2_path = "/sd/model2.kmodel"
@@ -58,6 +73,7 @@ def switch_model(num):
         kpu.init_yolo2(task, 0.5, 0.3, 5, anchors_2)
     else:
         print("model not found")
+        send_status("error: model %d not found" % num)
 
 
 
@@ -69,6 +85,7 @@ last_rect = None
 
 task = kpu.load(model_1_path)
 kpu.init_yolo2(task, 0.5, 0.3, 5, anchors_1)
+send_status("boot ok (model1 loaded)")
 
 
 while True:
@@ -86,13 +103,16 @@ while True:
                         now_mode = "A"
                         switch_model(1)
                         print("mode a")
+                        send_status("mode a (model1)")
                     elif text == "mode b":
                         now_mode = "B"
                         switch_model(2)
                         print("mode b")
+                        send_status("mode b (model2, %s)" % last_found)
                     elif text == "mode c":
                         now_mode = "C"
                         print("mode c")
+                        send_status("mode c")
 
 
 
@@ -110,6 +130,7 @@ while True:
                         # ログのテキスト作成（例: "m, 0.68"）
                         log_line = str(label_text) + ", " + str(score)
                         print(log_line)
+                        last_det = "%s:%.2f" % (label_text, score)
 
                         x, y, w, h = obj.rect()
                         cx = x + w / 2
@@ -117,6 +138,7 @@ while True:
 
                         if 100 < cy and cy < 124:
                             uart.write("found\n")
+                            send_status("found %s score=%.2f cy=%d" % (label_text, score, int(cy)))
                             last_found, last_rect = label_text, (x, y, w, h) 
                             # Teensy から mode b が返るまで同じ検出を通知しない。
                             now_mode = "WAIT_B"
@@ -127,11 +149,11 @@ while True:
             pass
         elif now_mode == "B":
             if last_found == "letter": #文字でモードBに入ったとき
-                results = []
+                # 最大3フレーム撮影し、1フレームでも検出できたらその結果で判定する。
+                result = None
                 for i in range(3):
                     img = sensor.snapshot()
                     objects = kpu.run_yolo2(task, img)
-                    frame_result = None
                     frame_score = 0
                     if objects:
                         for obj in objects:
@@ -143,32 +165,49 @@ while True:
                             log_line = str(label_text) + ", " + str(score)
                             print(log_line)
 
-                            # 各フレームで最も信頼度が高い候補だけを採用する。
+                            # フレーム内で最も信頼度が高い候補だけを採用する。
                             if score > 0.7 and score > frame_score:
-                                frame_result = label_text
+                                result = label_text
                                 frame_score = score
-                    results.append(frame_result)
+                    if result is not None:
+                        break
 
-                # 3フレームすべてで同じラベルを検出できた場合だけ判定する。
-                if (None not in results and
-                        results[0] == results[1] == results[2]):
-                    if results[0] == "2":
-                        uart.write("0\n") #投下数0
-                    elif results[0] == "3":
-                        uart.write("1\n")
-                    elif results[0] == "1":
-                        uart.write("2\n")
+                if result == "2":
+                    last_reply = "0"   #投下数0
+                elif result == "3":
+                    last_reply = "1"
+                elif result == "1":
+                    last_reply = "2"
                 else:
-                    uart.write("-1\n") #被災者違ったわ
+                    last_reply = "-1"  #被災者違ったわ
+                uart.write(last_reply + "\n")
+                send_status("letter %s -> reply %s" % (result, last_reply))
             else: #Cognitive TargetでモードBに入った時
-                uart.write(str(ct_reader.decide(sensor.snapshot, last_rect)) + "\n")
+                last_reply = str(ct_reader.decide(sensor.snapshot, last_rect))
+                uart.write(last_reply + "\n")
+                send_status("ct -> reply %s" % last_reply)
+            # 返答は1回だけ。Teensyから mode c が来るまで待つ（同じ値を送り続けない）
+            now_mode = "REPLIED"
 
-        elif now_mode == "C":
+        elif now_mode == "C" or now_mode == "REPLIED":
             pass
 
 
 
         frame_count += 1
 
+        # 1秒ごとに状態をTeensyへ送る
+        status_frames += 1
+        now_ms = time.ticks_ms()
+        elapsed = time.ticks_diff(now_ms, last_status_ms)
+        if elapsed >= STATUS_INTERVAL_MS:
+            fps = status_frames * 1000.0 / elapsed
+            send_status("mode=%s fps=%.1f det=%s reply=%s err=%d mem=%d" % (
+                now_mode, fps, last_det, last_reply, error_count, gc.mem_free()))
+            last_status_ms = now_ms
+            status_frames = 0
+
     except Exception as e:
         print("Error:", e)
+        error_count += 1
+        send_status("error: %s" % e)

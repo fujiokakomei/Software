@@ -11,6 +11,7 @@
 #include "RescueKits.hpp"
 #include "Sensors.hpp"
 #include "upperVL53.hpp"
+#include "UnitV.hpp"
 #include "Walls.hpp"
 #include "SearchApp.hpp"
 #include "Debug.hpp"
@@ -53,13 +54,14 @@ int rightKitIdleAngle = 135;
 int rightKitDeployAngle = 180;
 int leftKitIdleAngle = 45;
 int leftKitDeployAngle = 0;
-int ledPin = 29;
+int ledPin = 32;
 int rescueKitQuantity = 4;
 rescuekits::RescueKitManager rightKit;
 rescuekits::RescueKitManager leftKit;
 
 
 int ledPinTCS = 40;
+int vl53StatusLedPin = 29; // 上部VL53が全て正常なとき点灯
 sensors::SensorManager sensorManager;
 
 
@@ -69,8 +71,12 @@ uppervl53s::UpperVL53s upperVL53s(Serial8);
 walls::Walls checkWalls(upperVL53s);
 
 
+unitv::UnitVLink rightCam(Serial3, "right"); // UnitV 1
+unitv::UnitVLink leftCam(Serial5, "left");   // UnitV 2
+
+
 controlrobot::ControlRobot controlRobot(
-    Serial3, Serial5, // UnitV x2
+    rightCam, leftCam, // UnitV x2
     controlMotors, 
     sensorManager, 
     rightKit, leftKit, // RescueKit x2
@@ -106,7 +112,7 @@ std::array<bool, 4> nowWall;
 
 int moveResult;
 
-int defaultSpeed = 150; // デフォルト前進速度
+int defaultSpeed = 160; // デフォルト前進速度
 
 std::vector<searchapp::SearchMove> returnWay; // 帰り道
 rcj_maze::FloorPath returnCoordinate; // 帰り道座標
@@ -528,11 +534,10 @@ void setup()
 {
     Serial.begin(115200); // デバッグ用USBシリアル
     upperVL53s.begin(115200); // rp2040 (Serial8、受信バッファを増やして開始)
+    upperVL53s.setStatusLed(vl53StatusLedPin);
     //delay(5500);
-    Serial3.begin(115200); // UnitV 1
-    Serial5.begin(115200); // UnitV 2
-    Serial3.setTimeout(1000); // readStringUntil()の待機上限
-    Serial5.setTimeout(1000);
+    rightCam.begin(115200); // UnitV 1 (Serial3)
+    leftCam.begin(115200);  // UnitV 2 (Serial5)
 
 
     startButton.setupButton(startButtonPin);
@@ -565,7 +570,11 @@ void loop()
 {
     printStateChange();
 
-    // 走っていない間もRP2040からの受信を処理し、状況メッセージをすぐ表示する
+    // UnitVの状態行を受信してprintする（走行中は前進処理の中でも受信する）
+    rightCam.poll();
+    leftCam.poll();
+
+    // 走っていない間もRP2040からの受信を処理し、状態LED(pin 29)を更新する
     if (robotState == RobotState::WaitingStart ||
         robotState == RobotState::Paused ||
         robotState == RobotState::Finished)
@@ -604,11 +613,6 @@ void loop()
             lastCheckpointPose.dir = robotPose.dir;
 
             checkWalls.readWall(nowWall);
-            if (upperVL53s.lastFrameAgeMs() > 500)
-            {
-                DBG("ERROR start: 上部VL53のデータがRP2040から届いていない (age=%lu ms)",
-                    upperVL53s.lastFrameAgeMs());
-            }
             printWalls("start", nowWall);
             mazeMapper.updateMap(robotPose.floor, robotPose.x, robotPose.y, robotPose.dir, nowWall); // (0, 0)を作成
 

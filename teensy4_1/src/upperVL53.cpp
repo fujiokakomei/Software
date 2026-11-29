@@ -39,7 +39,38 @@ void UpperVL53s::handleMessage()
 {
     _message[1 + _messageLength] = '\0';
     ++_messageCount;
-    DBG("RP2040| %s", reinterpret_cast<const char*>(_message + 1));
+    // 距離センサーの状態はprintせず、pin 29 のLEDで表示する（setStatusLed / updateStatusLed）
+}
+
+bool UpperVL53s::isHealthy() const
+{
+    if (!_hasFrame || millis() - _lastFrameMs > HEALTHY_FRAME_AGE_MS)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < NUM_SENSORS; ++i)
+    {
+        if (distance_data[i] == NO_DATA)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void UpperVL53s::setStatusLed(int pin)
+{
+    _statusLedPin = pin;
+    pinMode(_statusLedPin, OUTPUT);
+    digitalWrite(_statusLedPin, LOW);
+}
+
+void UpperVL53s::updateStatusLed()
+{
+    if (_statusLedPin >= 0)
+    {
+        digitalWrite(_statusLedPin, isHealthy() ? HIGH : LOW);
+    }
 }
 
 bool UpperVL53s::receiveDistance(uint16_t out[NUM_SENSORS], ReceiveDebugInfo* debugInfo)
@@ -177,7 +208,6 @@ void UpperVL53s::getVL53s(uint16_t _distance_data[NUM_SENSORS], ReceiveDebugInfo
     {
         // 長時間読まなかったため受信バッファが溢れ、古いデータしか残っていない。
         // 古い距離は使わず（状況メッセージだけは表示する）、次に届く新しいフレームを待つ。
-        DBG("VL53 RX buffer overflow (%d bytes), drop old distance data", _rp2040.available());
         while (receiveDistance(received, debugInfo))
         {
         }
@@ -206,31 +236,6 @@ void UpperVL53s::getVL53s(uint16_t _distance_data[NUM_SENSORS], ReceiveDebugInfo
 
     memcpy(_distance_data, distance_data, PAYLOAD_SIZE);
 
-    // RP2040からのフレームが途絶えていたら警告（1秒に1回まで）
-    if (!_hasFrame)
-    {
-        DBG_EVERY(1000, "WARN VL53 no frame from RP2040 yet (RP2040の電源・起動・UART配線を確認)");
-    }
-    else if (millis() - _lastFrameMs > 500)
-    {
-        DBG_EVERY(1000, "WARN VL53 no frame from RP2040 for %lu ms", millis() - _lastFrameMs);
-    }
-    else
-    {
-        // RP2040は動いているが、起動できていないセンサーがある
-        char missing[48] = "";
-        size_t length = 0;
-        for (size_t i = 0; i < NUM_SENSORS; ++i)
-        {
-            if (distance_data[i] == NO_DATA && length + 4 < sizeof(missing))
-            {
-                length += snprintf(missing + length, sizeof(missing) - length, " %u", static_cast<unsigned>(i));
-            }
-        }
-        if (length > 0)
-        {
-            DBG_EVERY(1000, "WARN VL53 no data from sensor(s):%s (RP2040のUSBログで原因を確認)", missing);
-        }
-    }
+    updateStatusLed();
 }
 }

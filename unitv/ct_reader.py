@@ -307,10 +307,11 @@ def read_once(img, hint=None):
     return None          # 合計が0/1/2以外: 健康状態を表さないターゲット -> victimではない
 
 
-def decide(snap, hint=None, n_frames=5, min_agree=3):
+def decide(snap, hint=None, n_frames=5, min_agree=1):
     """snap: 画像を返す関数 (sensor.snapshot)。hint: found時のbbox (x, y, w, h)。
     開始点は x=bbox中心, y=画像中央。最大n_frames枚読み、min_agree枚以上一致した値(0/1/2)を返す。
-    合意できなければ -1。"""
+    既定(min_agree=1)では、1フレームでも読み取れたらその値を返す。
+    読み取れなければ -1。"""
     votes = [0, 0, 0]
     for i in range(n_frames):
         v = read_once(snap(), hint)

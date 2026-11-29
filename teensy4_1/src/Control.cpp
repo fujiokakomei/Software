@@ -7,6 +7,7 @@
 #include "RescueKits.hpp"
 #include "LoadCell.hpp"
 #include "upperVL53.hpp"
+#include "UnitV.hpp"
 #include "Mapping.hpp"
 #include "Debug.hpp"
 
@@ -42,7 +43,7 @@ constexpr unsigned long kSlopeResolveTimeoutMs = 1500;
 // 坂判定の state が 1(Candidate)・2(OnSlope)・4(Rejected) のとき、
 // つまり坂・階段・バンプなどで機体が傾いている間の前進速度(PWM 0〜255)。
 // 通常の前進速度は main.cpp の defaultSpeed。
-constexpr int kTiltedSpeed = 220;
+constexpr int kTiltedSpeed = 250;
 constexpr unsigned long kGyroCorrectionTimeoutMs = 5000;
 // 1マス前進後の位置調整
 constexpr unsigned long kAdjustSettleMs = 150;     // ブレーキ後、止まりきるまで待つ時間
@@ -68,7 +69,7 @@ constexpr int R_SENSOR = 3;
 constexpr int DL_SENSOR = 10;
 constexpr int L_SENSOR = 9;
 // 左右障害物検知距離閾値&回避用定数とか
-constexpr float kObstacleThresholdMm = 100.0f;
+constexpr float kObstacleThresholdMm = 130.0f;
 constexpr float kTurningAngle = 20.0f;
 constexpr int kMovingSpeed = 140;
 constexpr int kMovingMs = 1000; //ミリ秒
@@ -251,12 +252,12 @@ enum class SerialWaitResult
 };
 
 SerialWaitResult waitForSerialWithStartButton(
-    HardwareSerial& serial,
+    unitv::UnitVLink& serial,
     tb67::ControlMotors& motors,
     unsigned long timeoutMs)
 {
     const unsigned long startTime = millis();
-    while (!serial.available())
+    while (!serial.hasLine())
     {
         if (stopIfStartButtonInterrupted(motors))
         {
@@ -901,8 +902,8 @@ int ControlRobot::moveForwardOneBlock(
         DBG("WARN FWD start: 前に壁がある (front=%.0f < %.0f)。旋回が足りていない可能性",
             startDistance, frontWallThreshold);
     }
-    _rightCam.print("mode a\n");
-    _leftCam.print("mode a\n");
+    _rightCam.send("mode a");
+    _leftCam.send("mode a");
     while (true)
     {
         if (stopIfStartButtonInterrupted(_motors))
@@ -1023,17 +1024,17 @@ int ControlRobot::moveForwardOneBlock(
 
 
         //カメラ処理
-        if (_rightCam.available())
+        if (_rightCam.hasLine())
         {
             _vl53s.getVL53s(distance_data);
             if (distance_data[3] < rightWallThreshold) //右に壁があるなら
             {
-                String line = _rightCam.readStringUntil('\n');
+                String line = _rightCam.takeLine();
                 DBG("CAM right says \"%s\"", line.c_str());
                 if (line == "found")
                 {
                     _motors.brakeRobot();
-                    _rightCam.print("mode b\n");
+                    _rightCam.send("mode b");
                     const SerialWaitResult waitResult = waitForSerialWithStartButton(
                         _rightCam, _motors, kCameraResponseTimeoutMs);
                     if (waitResult == SerialWaitResult::Interrupted)
@@ -1045,7 +1046,7 @@ int ControlRobot::moveForwardOneBlock(
                         DBG("ERROR CAM right: no victim type reply");
                         return kMotionTimeoutResult;
                     }
-                    String value = _rightCam.readStringUntil('\n');
+                    String value = _rightCam.takeLine();
                     int value_i = value.toInt();
                     DBG("CAM right victim value=%d (-1:違った)", value_i);
                     if (value_i == -1){
@@ -1062,21 +1063,21 @@ int ControlRobot::moveForwardOneBlock(
                             dropCell.isDropped = true;
                         }
                     }
-                    _rightCam.print("mode c\n");
+                    _rightCam.send("mode c");
                 }
             }
         }
-        if (_leftCam.available())
+        if (_leftCam.hasLine())
         {
             _vl53s.getVL53s(distance_data);
             if (distance_data[9] < leftWallThreshold) //左に壁があるなら
             {
-                String line = _leftCam.readStringUntil('\n');
+                String line = _leftCam.takeLine();
                 DBG("CAM left says \"%s\"", line.c_str());
                 if (line == "found")
                 {
                     _motors.brakeRobot();
-                    _leftCam.print("mode b\n");
+                    _leftCam.send("mode b");
                     const SerialWaitResult waitResult = waitForSerialWithStartButton(
                         _leftCam, _motors, kCameraResponseTimeoutMs);
                     if (waitResult == SerialWaitResult::Interrupted)
@@ -1088,7 +1089,7 @@ int ControlRobot::moveForwardOneBlock(
                         DBG("ERROR CAM left: no victim type reply");
                         return kMotionTimeoutResult;
                     }
-                    String value = _leftCam.readStringUntil('\n');
+                    String value = _leftCam.takeLine();
                     int value_i = value.toInt();
                     DBG("CAM left victim value=%d (-1:違った)", value_i);
                     if (value_i == -1){
@@ -1105,7 +1106,7 @@ int ControlRobot::moveForwardOneBlock(
                             dropCell.isDropped = true;
                         }
                     }
-                    _leftCam.print("mode c\n");
+                    _leftCam.send("mode c");
                 }
             }
         }
